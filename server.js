@@ -35,19 +35,29 @@ app.use('/api/', limiter);
 // Middleware
 app.use(express.json({ extended: false }));
 
-// Connect Database
-const connectDB = async () => {
-  try {
-    await mongoose.connect(process.env.MONGO_URI);
-    console.log('MongoDB Connected...');
-  } catch (err) {
-    console.error(err.message);
-    process.exit(1);
-  }
-};
-connectDB();
+// Cache MongoDB connection for serverless
+let cached = global.mongoose;
+if (!cached) {
+  cached = global.mongoose = { conn: null, promise: null };
+}
 
-// Health check route for Render
+const connectDB = async () => {
+  if (cached.conn) return cached.conn;
+  if (!cached.promise) {
+    cached.promise = mongoose.connect(process.env.MONGO_URI).then((m) => m);
+  }
+  cached.conn = await cached.promise;
+  console.log('MongoDB Connected...');
+  return cached.conn;
+};
+
+// Connect before handling requests
+app.use(async (req, res, next) => {
+  await connectDB();
+  next();
+});
+
+// Health check route
 app.get('/', (req, res) => {
   res.json({ status: 'API is running' });
 });
@@ -58,6 +68,13 @@ app.use('/api/projects', require('./routes/projects'));
 app.use('/api/profile', require('./routes/profile'));
 app.use('/api/upload', require('./routes/upload'));
 
-const PORT = process.env.PORT || 5000;
+// For Vercel serverless, export the app
+module.exports = app;
 
-app.listen(PORT, () => console.log(`Server started on port ${PORT}`));
+// For local development
+if (require.main === module) {
+  const PORT = process.env.PORT || 5000;
+  connectDB().then(() => {
+    app.listen(PORT, () => console.log(`Server started on port ${PORT}`));
+  });
+}
